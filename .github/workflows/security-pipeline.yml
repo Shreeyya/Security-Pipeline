@@ -231,7 +231,8 @@ jobs:
         with:
           target: 'http://localhost:${{ env.APP_PORT }}'
           fail_action: true          # fails the job on findings at/above threshold
-          cmd_options: '-I'          # -I: don't fail on informational alerts
+          cmd_options: '-I'         # -I: don't fail on informational alerts
+          allow_issue_writing: false
           # For deeper coverage against an app you're comfortable
           # authenticating/crawling more aggressively, swap in
           # zaproxy/action-full-scan instead.
