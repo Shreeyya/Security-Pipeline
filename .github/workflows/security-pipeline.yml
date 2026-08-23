@@ -205,7 +205,7 @@ jobs:
 
   dast:
     name: DAST (OWASP ZAP)
-    needs: [container-scan]
+    needs: [Build, container-scan]
     runs-on: ubuntu-latest
     steps:
       - name: Log in to GHCR
