@@ -38,8 +38,20 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_REPORT_FORMAT: json
+          GITLEAKS_REPORT_PATH: gitleaks-report.json
           # Fails the job automatically (exit code 1) on any leak found.
           # Add a .gitleaks.toml at repo root to tune rules/allowlist.
+
+      - name: Upload Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: report-secret-scan
+          path: gitleaks-report.json
+          if-no-files-found: ignore
+          retention-days: 90
 
   sast:
     name: SAST (Semgrep)
@@ -68,6 +80,16 @@ jobs:
         with:
           sarif_file: semgrep-results.sarif
 
+      - name: Upload Semgrep report
+        if: always()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: report-sast
+          path: semgrep-results.sarif
+          if-no-files-found: ignore
+          retention-days: 90
+
   sca:
     name: SCA (Snyk)
     runs-on: ubuntu-latest
@@ -93,6 +115,16 @@ jobs:
         continue-on-error: true   # a GitHub-side upload hiccup shouldn't fail the actual scan job
         with:
           sarif_file: snyk-results.sarif
+
+      - name: Upload Snyk report
+        if: always()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: report-sca
+          path: snyk-results.sarif
+          if-no-files-found: ignore
+          retention-days: 90
 
   # ────────────────────────────────────────────────────────────
   # STAGE 2 — build image (only if stage 1 passed)
@@ -162,9 +194,14 @@ jobs:
         with:
           image-ref: ${{ needs.build.outputs.image }}
           format: table
+          output: trivy-report.txt
           severity: CRITICAL,HIGH
           exit-code: 1          # this is the step that actually fails the job on findings
           ignore-unfixed: true
+
+      - name: Print Trivy table to log
+        if: always()
+        run: cat trivy-report.txt || true
 
       - name: Upload SARIF to GitHub Security tab
         if: always()
@@ -172,6 +209,18 @@ jobs:
         continue-on-error: true   # a GitHub-side upload hiccup shouldn't fail the actual scan job
         with:
           sarif_file: trivy-results.sarif
+
+      - name: Upload Trivy report
+        if: always()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: report-container-scan
+          path: |
+            trivy-results.sarif
+            trivy-report.txt
+          if-no-files-found: ignore
+          retention-days: 90
 
   sbom:
     name: Generate SBOM
@@ -195,7 +244,7 @@ jobs:
       - name: Upload SBOM artifact
         uses: actions/upload-artifact@v4
         with:
-          name: sbom-${{ github.sha }}
+          name: report-sbom
           path: sbom.cyclonedx.json
           retention-days: 90
 
@@ -258,6 +307,61 @@ jobs:
       - name: Stop application container
         if: always()
         run: docker rm -f app-under-test
+
+      - name: Upload ZAP report
+        if: always()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: report-dast
+          path: |
+            report_json.json
+            report_md.md
+            report_html.html
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # ────────────────────────────────────────────────────────────
+  # CONSOLIDATED REPORT — every tool's findings in one download
+  # ────────────────────────────────────────────────────────────
+
+  publish-report:
+    name: Publish Combined Security Report
+    needs: [secret-scan, sast, sca, container-scan, sbom, dast]
+    if: always()   # gather whatever reports exist, even if some jobs failed
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download every individual report
+        uses: actions/download-artifact@v4
+        with:
+          pattern: report-*
+          path: combined-report
+          merge-multiple: false   # keep each tool in its own subfolder, avoids filename clashes
+
+      - name: List what was collected
+        run: |
+          echo "Combined report contents:"
+          find combined-report -type f | sort
+
+      - name: Write a plain-text summary index
+        run: |
+          {
+            echo "Security Pipeline — Combined Report"
+            echo "Commit: ${{ github.sha }}"
+            echo "Run: ${{ github.run_id }}"
+            echo "Generated: $(date -u)"
+            echo ""
+            echo "Folders included (one per tool):"
+            find combined-report -mindepth 1 -maxdepth 1 -type d -exec basename {} \;
+          } > combined-report/INDEX.txt
+          cat combined-report/INDEX.txt
+
+      - name: Upload single combined artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-security-report-${{ github.run_number }}
+          path: combined-report
+          retention-days: 90
 
   # ────────────────────────────────────────────────────────────
   # FINAL GATE — single required status check for branch protection
