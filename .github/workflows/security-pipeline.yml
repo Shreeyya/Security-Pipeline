@@ -331,6 +331,8 @@ jobs:
     if: always()   # gather whatever reports exist, even if some jobs failed
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4   # needed for scripts/build_report.py
+
       - name: Download every individual report
         uses: actions/download-artifact@v4
         with:
@@ -343,24 +345,23 @@ jobs:
           echo "Combined report contents:"
           find combined-report -type f | sort
 
-      - name: Write a plain-text summary index
-        run: |
-          {
-            echo "Security Pipeline — Combined Report"
-            echo "Commit: ${{ github.sha }}"
-            echo "Run: ${{ github.run_id }}"
-            echo "Generated: $(date -u)"
-            echo ""
-            echo "Folders included (one per tool):"
-            find combined-report -mindepth 1 -maxdepth 1 -type d -exec basename {} \;
-          } > combined-report/INDEX.txt
-          cat combined-report/INDEX.txt
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
-      - name: Upload single combined artifact
+      - name: Install report-builder dependency
+        run: pip install openpyxl --quiet
+
+      - name: Build single Excel report
+        run: |
+          python3 scripts/build_report.py combined-report security-findings-report.xlsx
+
+      - name: Upload combined Excel report
         uses: actions/upload-artifact@v4
         with:
-          name: full-security-report-${{ github.run_number }}
-          path: combined-report
+          name: security-findings-report-${{ github.run_number }}
+          path: security-findings-report.xlsx
           retention-days: 90
 
   # ────────────────────────────────────────────────────────────
